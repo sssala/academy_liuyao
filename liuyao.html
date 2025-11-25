@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>学术六爻决策 - 实时显像版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&display=swap');
+        body { font-family: 'Noto Serif SC', serif; background-color: #f8fafc; }
+        .animate-fadeIn { animation: fadeIn 0.6s ease-out forwards; }
+        .animate-slideUp { animation: slideUp 0.5s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        
+        /* 爻样式定义 */
+        .yao-row { width: 100%; height: 16px; display: flex; align-items: center; justify-content: center; position: relative; }
+        
+        /* 阳爻 */
+        .yao-yang { width: 100%; height: 100%; background-color: #334155; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        /* 阴爻 */
+        .yao-yin-wrapper { width: 100%; height: 100%; display: flex; justify-content: space-between; }
+        .yao-yin-part { width: 42%; height: 100%; background-color: #334155; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+
+        /* 动爻高亮 (本卦) */
+        .moving-mark { position: absolute; right: -25px; font-size: 12px; font-weight: bold; color: #ef4444; width: 20px;}
+        .is-moving .yao-yang, .is-moving .yao-yin-part { background-color: #ef4444; opacity: 0.9; }
+        
+        /* 变爻高亮 (变卦) */
+        .is-changed .yao-yang, .is-changed .yao-yin-part { background-color: #4f46e5; opacity: 0.9; }
+
+        /* 占位符爻 (起卦时显示) */
+        .yao-placeholder { width: 100%; height: 100%; border: 2px dashed rgba(255,255,255,0.2); border-radius: 2px; }
+        
+        .mode-btn { transition: all 0.3s; }
+        .mode-btn:hover { transform: translateY(-3px); box-shadow: 0 10px 20px -5px rgba(0,0,0,0.1); }
+    </style>
+</head>
+<body>
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- 核心数据：64卦数据库 ---
+        const hexagramsBase = {
+            "111111": { name: "乾为天", element: "金", nature: "刚健", desc: "困龙得水" },
+            "000000": { name: "坤为地", element: "土", nature: "柔顺", desc: "饿虎得食" },
+            "100010": { name: "水雷屯", element: "水", nature: "险难", desc: "乱丝无头" },
+            "010001": { name: "山水蒙", element: "土", nature: "启蒙", desc: "小鬼偷钱" },
+            "111010": { name: "水天需", element: "土", nature: "等待", desc: "明珠出土" },
+            "010111": { name: "天水讼", element: "火", nature: "争讼", desc: "二人争路" },
+            "010000": { name: "地水师", element: "水", nature: "行师", desc: "马到成功" },
+            "000010": { name: "水地比", element: "土", nature: "亲比", desc: "船得顺风" },
+            "111011": { name: "风天小畜", element: "木", nature: "蓄养", desc: "密云不雨" },
+            "110111": { name: "天泽履", element: "土", nature: "践履", desc: "凤鸣岐山" },
+            "111000": { name: "地天泰", element: "土", nature: "通泰", desc: "喜报三元" },
+            "000111": { name: "天地否", element: "金", nature: "闭塞", desc: "虎落平阳" },
+            "101111": { name: "天火同人", element: "火", nature: "和同", desc: "仙人指路" },
+            "111101": { name: "火天大有", element: "火", nature: "大有", desc: "砍树摸雀" },
+            "001000": { name: "地山谦", element: "土", nature: "谦逊", desc: "二人分金" },
+            "000100": { name: "雷地豫", element: "木", nature: "喜悦", desc: "青龙得位" },
+            "100110": { name: "泽雷随", element: "木", nature: "随顺", desc: "推车靠崖" },
+            "011001": { name: "山风蛊", element: "木", nature: "腐败", desc: "推磨岔道" },
+            "110000": { name: "地泽临", element: "土", nature: "临下", desc: "发政施仁" },
+            "000011": { name: "风地观", element: "金", nature: "观察", desc: "旱荷得水" },
+            "100101": { name: "火雷噬嗑", element: "火", nature: "咬合", desc: "饥人遇食" },
+            "101001": { name: "山火贲", element: "火", nature: "修饰", desc: "喜气盈门" },
+            "000001": { name: "山地剥", element: "金", nature: "剥落", desc: "莺鹊同林" },
+            "100000": { name: "地雷复", element: "土", nature: "复归", desc: "夫妻反目" },
+            "100111": { name: "天雷无妄", element: "木", nature: "无妄", desc: "鸟被笼牢" },
+            "111001": { name: "山天大畜", element: "土", nature: "积蓄", desc: "阵势得开" },
+            "100001": { name: "山雷颐", element: "木", nature: "颐养", desc: "渭水访贤" },
+            "011110": { name: "泽风大过", element: "木", nature: "大过", desc: "夜梦金银" },
+            "010010": { name: "坎为水", element: "水", nature: "险陷", desc: "水底捞月" },
+            "101101": { name: "离为火", element: "火", nature: "附丽", desc: "天官赐福" },
+            "001110": { name: "泽山咸", element: "土", nature: "感应", desc: "萌芽出土" },
+            "011100": { name: "雷风恒", element: "木", nature: "恒久", desc: "鱼来撞网" },
+            "001111": { name: "天山遁", element: "金", nature: "退避", desc: "浓云蔽日" },
+            "111100": { name: "雷天大壮", element: "土", nature: "大壮", desc: "工师得木" },
+            "000101": { name: "火地晋", element: "火", nature: "晋升", desc: "锄地得金" },
+            "101000": { name: "地火明夷", element: "火", nature: "损伤", desc: "过河拆桥" },
+            "101011": { name: "风火家人", element: "木", nature: "家人", desc: "镜里观花" },
+            "110101": { name: "火泽睽", element: "土", nature: "乖离", desc: "太公寂钓" },
+            "001010": { name: "水山蹇", element: "金", nature: "险阻", desc: "雨雪载途" },
+            "010100": { name: "雷水解", element: "木", nature: "缓解", desc: "五关脱难" },
+            "110001": { name: "山泽损", element: "土", nature: "减损", desc: "推车掉耳" },
+            "100011": { name: "风雷益", element: "木", nature: "增益", desc: "枯木开花" },
+            "111110": { name: "泽天夬", element: "土", nature: "决断", desc: "游蜂脱网" },
+            "011111": { name: "天风姤", element: "金", nature: "相遇", desc: "他乡遇友" },
+            "000110": { name: "泽地萃", element: "土", nature: "聚集", desc: "鲤鱼化龙" },
+            "110100": { name: "地风升", element: "木", nature: "上升", desc: "指日高升" },
+            "010110": { name: "泽水困", element: "金", nature: "困穷", desc: "撮杆抽梯" },
+            "011010": { name: "水风井", element: "木", nature: "水井", desc: "枯井生泉" },
+            "101110": { name: "泽火革", element: "水", nature: "变革", desc: "旱苗得雨" },
+            "111101": { name: "火风鼎", element: "木", nature: "鼎立", desc: "渔翁得利" },
+            "100100": { name: "震为雷", element: "木", nature: "震动", desc: "金钟夜撞" },
+            "001001": { name: "艮为山", element: "土", nature: "静止", desc: "矮巴勾枣" },
+            "001011": { name: "风山渐", element: "木", nature: "渐进", desc: "行走薄冰" },
+            "110100": { name: "雷泽归妹", element: "金", nature: "归妹", desc: "缘木求鱼" },
+            "101100": { name: "雷火丰", element: "水", nature: "丰大", desc: "古镜重明" },
+            "001101": { name: "火山旅", element: "火", nature: "旅行", desc: "宿鸟焚巢" },
+            "011011": { name: "风天巽", element: "木", nature: "顺从", desc: "孤舟得水" },
+            "110110": { name: "兑为泽", element: "金", nature: "喜悦", desc: "趁水和泥" },
+            "010011": { name: "风水涣", element: "木", nature: "离散", desc: "隔河望金" },
+            "110010": { name: "水泽节", element: "水", nature: "节制", desc: "斩将封神" },
+            "110011": { name: "风泽中孚", element: "土", nature: "诚信", desc: "行走薄冰" },
+            "001100": { name: "雷山小过", element: "土", nature: "小过", desc: "急过独桥" },
+            "101010": { name: "水火既济", element: "水", nature: "完成", desc: "金榜题名" },
+            "010101": { name: "火水未济", element: "火", nature: "未成", desc: "太岁月建" }
+        };
+
+        // --- 辅助函数：时令五行 ---
+        const getCurrentSeasonElement = () => {
+            const month = new Date().getMonth() + 1;
+            if (month >= 2 && month <= 4) return { name: "春季", element: "木" };
+            if (month >= 5 && month <= 7) return { name: "夏季", element: "火" };
+            if (month >= 8 && month <= 10) return { name: "秋季", element: "金" };
+            return { name: "冬季", element: "水" };
+        };
+
+        const getBaZiSim = () => {
+            const now = new Date();
+            const gans = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+            const zhis = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
+            return `${gans[now.getFullYear()%10]}${zhis[now.getFullYear()%12]}年 ${gans[now.getMonth()%10]}${zhis[now.getMonth()%12]}月 ${now.getDate()}日`;
+        };
+
+        // --- 核心算法：天时生克 ---
+        const analyzeTimeLuck = (hexElement) => {
+            const season = getCurrentSeasonElement();
+            const sEle = season.element;
+            const hEle = hexElement;
+            let score = 50;
+            let relation = "";
+            
+            if (sEle === hEle) { score = 85; relation = "比和 (旺)"; }
+            else if ((sEle==="木" && hEle==="火") || (sEle==="火" && hEle==="土") || (sEle==="土" && hEle==="金") || (sEle==="金" && hEle==="水") || (sEle==="水" && hEle==="木")) {
+                score = 95; relation = "生助 (相)";
+            } else if ((sEle==="木" && hEle==="土") || (sEle==="火" && hEle==="金") || (sEle==="土" && hEle==="水") || (sEle==="金" && hEle==="木") || (sEle==="水" && hEle==="火")) {
+                score = 40; relation = "受克 (死)";
+            } else if ((hEle==="木" && sEle==="土") || (hEle==="火" && sEle==="金") || (hEle==="土" && sEle==="水") || (hEle==="金" && sEle==="木") || (hEle==="水" && sEle==="火")) {
+                score = 65; relation = "我克 (囚)";
+            } else {
+                score = 75; relation = "我生 (休)";
+            }
+            return { score, relation, sEle };
+        };
+
+        const generateDetailedAdvice = (name, nature, mode, luckScore, isBianGua = false) => {
+            const prefix = isBianGua ? "【未来走向】" : "【当下局势】";
+            let text = "";
+            if (mode === 'submit') {
+                if (luckScore > 80) text = `卦象吉利且得天时。${isBianGua ? '最终将顺利发表于高水平期刊。' : '当前文章质量过硬，适合立即投稿。'}`;
+                else if (luckScore < 50) text = `阻力较大。${isBianGua ? '若不调整，恐面临拒稿风险。' : '逻辑有硬伤或选题不符，易被拒。'}`;
+                else text = `运势平稳。${isBianGua ? '经修改后能被Q2/Q3接收。' : '过程可能稍慢，需耐心。'}`;
+            } else if (mode === 'revise') {
+                if (luckScore > 80) text = `强势通过。${isBianGua ? 'Rebuttal能说服审稿人，顺利接收。' : '审稿人意见虽多，实则看好。'}`;
+                else if (luckScore < 50) text = `需低调顺从。${isBianGua ? '必须补实验才能过关。' : '审稿人有偏见，不可硬刚。'}`;
+                else text = `按部就班。${isBianGua ? '逐条回复后即可接收。' : '只要态度诚恳，问题不大。'}`;
+            } else if (mode === 'project') {
+                if (luckScore > 80) text = `鸿运当头。${isBianGua ? '项目终获批，经费充足。' : '本子创新强，函评高分。'}`;
+                else if (luckScore < 50) text = `竞争激烈。${isBianGua ? '可能沦为分母，建议两手准备。' : '立项依据不足，需大改。'}`;
+                else text = `在此一举。${isBianGua ? '或获小额资助。' : '处于边缘线，细节定成败。'}`;
+            } else if (mode === 'blind') {
+                if (luckScore > 80) text = `全A通过。${isBianGua ? '最终评价优秀，顺利答辩。' : '工作量扎实，专家认可。'}`;
+                else if (luckScore < 50) text = `延期预警。${isBianGua ? '可能面临修改后重审。' : '论文有漏洞，恐遭差评。'}`;
+                else text = `有惊无险。${isBianGua ? '小修后通过。' : '水平中等，能达标。'}`;
+            } else {
+                if (luckScore > 80) text = `完美谢幕。${isBianGua ? '委员会一致通过。' : '自信满满，掌控全场。'}`;
+                else if (luckScore < 50) text = `备受质疑。${isBianGua ? '可能需二次答辩。' : '评委问题尖锐，需谨慎。'}`;
+                else text = `平稳过关。${isBianGua ? '无大碍，顺利毕业。' : '老实作答，态度加分。'}`;
+            }
+            return `${prefix} ${text}`;
+        };
+
+        // --- 组件：单爻视觉 (通用) ---
+        const YaoVisual = ({ type, isBian, isPlaceholder = false }) => {
+            // type: 6(老阴), 7(少阳), 8(少阴), 9(老阳)
+            // isBian: 是否为变卦渲染
+            // isPlaceholder: 是否为起卦阶段的虚线占位
+            
+            if (isPlaceholder) {
+                return (
+                    <div className="yao-row">
+                        <div className="yao-placeholder"></div>
+                    </div>
+                );
+            }
+
+            let isYang = false;
+            let isMoving = false; 
+            let isChangedLine = false;
+
+            if (!isBian) {
+                // 本卦逻辑
+                isYang = (type === 7 || type === 9);
+                isMoving = (type === 6 || type === 9);
+            } else {
+                // 变卦逻辑
+                if (type === 9) isYang = false;
+                else if (type === 6) isYang = true;
+                else isYang = (type === 7);
+                if (type === 6 || type === 9) isChangedLine = true;
+            }
+
+            return (
+                <div className={`yao-row ${isMoving && !isBian ? 'is-moving' : ''} ${isChangedLine && isBian ? 'is-changed' : ''}`}>
+                    {isYang ? (
+                        <div className="yao-yang"></div>
+                    ) : (
+                        <div className="yao-yin-wrapper">
+                            <div className="yao-yin-part"></div>
+                            <div className="yao-yin-part"></div>
+                        </div>
+                    )}
+                    {/* 仅在本卦显示动爻标记 */}
+                    {!isBian && isMoving && (
+                        <span className="moving-mark">{type === 9 ? '○' : '×'}</span>
+                    )}
+                </div>
+            );
+        };
+
+        // --- 组件：卦象容器 ---
+        const HexagramVisual = ({ lines, isBian, name, nature }) => {
+            return (
+                <div className="flex flex-col items-center p-4 bg-white rounded-lg border border-slate-200 shadow-sm w-full">
+                    <div className="text-sm font-bold text-slate-800 mb-2">{isBian ? "变卦" : "本卦"} · {name}</div>
+                    <div className="yao-container w-32 md:w-40">
+                        {/* 结果显示时，lines是完整数组，需要flex-col-reverse */}
+                        {lines.map((val, idx) => (
+                            <YaoVisual key={idx} type={val} isBian={isBian} />
+                        ))}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-2">{nature}</div>
+                </div>
+            );
+        };
+
+        // --- 主程序 ---
+        function LiuYaoVisual() {
+            const [mode, setMode] = useState(null); 
+            const [step, setStep] = useState(0); 
+            const [yaoLines, setYaoLines] = useState([]); 
+            const [coins, setCoins] = useState([0, 0, 0]);
+            const [isAnimating, setIsAnimating] = useState(false);
+            const [result, setResult] = useState(null);
+            const bottomRef = useRef(null);
+
+            const handleThrow = () => {
+                if (step >= 6 || isAnimating) return;
+                setIsAnimating(true);
+                setTimeout(() => {
+                    const c1 = Math.random() > 0.5 ? 1 : 0;
+                    const c2 = Math.random() > 0.5 ? 1 : 0;
+                    const c3 = Math.random() > 0.5 ? 1 : 0;
+                    const sum = c1 + c2 + c3;
+                    let val = 6;
+                    if (sum === 1) val = 7;
+                    else if (sum === 2) val = 8;
+                    else if (sum === 3) val = 9;
+                    
+                    const newLines = [...yaoLines, val];
+                    setCoins([c1, c2, c3]);
+                    setYaoLines(newLines);
+                    setStep(prev => prev + 1);
+                    setIsAnimating(false);
+                }, 800);
+            };
+
+            useEffect(() => {
+                if (step === 6 && !isAnimating && !result) {
+                    let benBinary = "";
+                    let bianBinary = "";
+                    let hasMoving = false;
+
+                    yaoLines.forEach(val => {
+                        benBinary += (val === 7 || val === 9) ? "1" : "0";
+                        let bianVal = "0";
+                        if (val === 7 || val === 6) bianVal = "1";
+                        bianBinary += bianVal;
+                        if (val === 6 || val === 9) hasMoving = true;
+                    });
+
+                    const benGua = hexagramsBase[benBinary] || hexagramsBase["010101"];
+                    const bianGua = hexagramsBase[bianBinary] || hexagramsBase["010101"];
+                    
+                    const benLuck = analyzeTimeLuck(benGua.element);
+                    const bianLuck = analyzeTimeLuck(bianGua.element);
+
+                    const benAdvice = generateDetailedAdvice(benGua.name, benGua.nature, mode, benLuck.score, false);
+                    const bianAdvice = generateDetailedAdvice(bianGua.name, bianGua.nature, mode, bianLuck.score, true);
+
+                    let trendSummary = "";
+                    if (!hasMoving) {
+                        trendSummary = "此卦为六爻安静，无动爻。事情发展非常稳定，最终结果主要由本卦决定，变数极小。坚持当前策略即可。";
+                    } else {
+                        if (bianLuck.score > benLuck.score) trendSummary = `运势呈上升趋势（${benLuck.score} → ${bianLuck.score}）。虽然当下可能面临阻力或挑战，但随着时间推移，局面会打开，属于“先难后易，苦尽甘来”的吉象。`;
+                        else if (bianLuck.score < benLuck.score) trendSummary = `运势呈下降趋势（${benLuck.score} → ${bianLuck.score}）。开局可能比较顺利，但后续容易出现乏力或变故。建议速战速决，不要拖延，以免夜长梦多。`;
+                        else trendSummary = "运势平稳过渡。本卦与变卦能量相当，只要保持定力，按部就班推进，最终结果将符合预期。";
+                    }
+
+                    setResult({
+                        benGua, benLuck, benAdvice,
+                        bianGua, bianLuck, bianAdvice,
+                        hasMoving, trendSummary,
+                        timeStr: getBaZiSim()
+                    });
+                }
+                if (bottomRef.current) bottomRef.current.scrollIntoView({ behavior: 'smooth' });
+            }, [step, isAnimating, yaoLines, mode]);
+
+            const reset = () => {
+                setStep(0);
+                setYaoLines([]);
+                setCoins([0,0,0]);
+                setResult(null);
+            };
+
+            if (!mode) {
+                return (
+                    <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-slate-50">
+                        <div className="max-w-xl w-full bg-white rounded-3xl shadow-xl p-8 md:p-10 animate-fadeIn text-center border border-slate-100">
+                            <h1 className="text-3xl font-bold text-slate-800 mb-2">学术六爻·实时显像</h1>
+                            <p className="text-slate-400 mb-8 text-sm">诚心起卦 · 实时推演 · 动爻断未来</p>
+                            <div className="grid grid-cols-2 gap-4">
+                                <button onClick={() => setMode('submit')} className="mode-btn p-4 rounded-xl border border-blue-100 bg-blue-50 text-blue-700 font-bold">论文投稿</button>
+                                <button onClick={() => setMode('revise')} className="mode-btn p-4 rounded-xl border border-purple-100 bg-purple-50 text-purple-700 font-bold">修回复审</button>
+                                <button onClick={() => setMode('project')} className="mode-btn p-4 rounded-xl border border-red-100 bg-red-50 text-red-700 font-bold col-span-2">项目申请</button>
+                                <button onClick={() => setMode('blind')} className="mode-btn p-4 rounded-xl border border-amber-100 bg-amber-50 text-amber-700 font-bold">毕业盲审</button>
+                                <button onClick={() => setMode('defense')} className="mode-btn p-4 rounded-xl border border-emerald-100 bg-emerald-50 text-emerald-700 font-bold">学位答辩</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen flex flex-col items-center py-6 px-4 bg-slate-100">
+                    <header className="w-full max-w-4xl flex justify-between items-center mb-6">
+                        <button onClick={() => setMode(null)} className="px-4 py-2 bg-white rounded-lg shadow-sm text-sm font-bold text-slate-600 hover:text-slate-900 transition">← 切换场景</button>
+                        <div className="text-sm font-bold px-4 py-2 bg-indigo-600 text-white rounded-lg shadow-md">
+                            {mode==='submit'?'投稿':mode==='revise'?'修回':mode==='project'?'项目':mode==='blind'?'盲审':'答辩'}预测
+                        </div>
+                    </header>
+
+                    <main className="w-full max-w-4xl bg-white rounded-3xl shadow-xl overflow-hidden flex flex-col animate-slideUp">
+                        
+                        {/* 投币与实时起卦区 */}
+                        <div className="bg-slate-900 text-white p-8 flex flex-col items-center justify-center relative min-h-[320px]">
+                            
+                            {/* 顶部：铜钱动画 */}
+                            <div className="flex gap-6 mb-8 h-20 items-center">
+                                {coins.map((val, idx) => (
+                                    <div key={idx} className={`w-14 h-14 rounded-full border-4 border-yellow-600 bg-yellow-500 flex items-center justify-center text-yellow-900 font-bold text-xl shadow-lg ${isAnimating ? 'animate-spin' : ''}`}>
+                                        {val === 1 ? "字" : "花"}
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* 中部：实时卦象显示区 (新功能) */}
+                            {step < 6 && (
+                                <div className="mb-8 w-40 flex flex-col-reverse gap-2 bg-white/5 p-4 rounded-lg border border-white/10 backdrop-blur-sm">
+                                    {/* 生成 6 个位置，已生成的显示实爻，未生成的显示占位符 */}
+                                    {[0, 1, 2, 3, 4, 5].map((index) => {
+                                        // yaoLines数组从0开始推入，0即初爻（最下方）。
+                                        // flex-col-reverse 让 index 0 在最底端，符合直觉。
+                                        if (index < yaoLines.length) {
+                                            return <YaoVisual key={index} type={yaoLines[index]} isBian={false} />;
+                                        } else {
+                                            return <YaoVisual key={index} isPlaceholder={true} />;
+                                        }
+                                    })}
+                                </div>
+                            )}
+
+                            {/* 底部：按钮或状态 */}
+                            {step < 6 ? (
+                                <button onClick={handleThrow} disabled={isAnimating} className="px-10 py-3 bg-yellow-500 hover:bg-yellow-400 text-yellow-900 rounded-full font-bold shadow-lg transition transform active:scale-95">
+                                    {step === 0 ? "起卦" : `第 ${step + 1} 爻`}
+                                </button>
+                            ) : <div className="text-yellow-400 font-bold text-xl animate-pulse">卦象已成 · 正在解析</div>}
+                            <div className="absolute bottom-4 right-6 text-xs text-slate-500 font-mono">{step}/6</div>
+                        </div>
+
+                        {/* 结果区 */}
+                        {result && step === 6 && (
+                            <div className="p-6 md:p-10 bg-slate-50 flex-grow animate-fadeIn">
+                                
+                                <div className="text-center mb-8 pb-4 border-b border-slate-200">
+                                    <p className="text-xs text-slate-400 mb-1">起卦时间：{result.timeStr}</p>
+                                    <h2 className="text-2xl font-bold text-slate-800">
+                                        {result.benGua.name} {result.hasMoving && <span className="text-slate-400 mx-2">➔</span>} {result.hasMoving && result.bianGua.name}
+                                    </h2>
+                                </div>
+
+                                {/* 核心：双卦象可视化对比 */}
+                                <div className="flex flex-col md:flex-row items-stretch justify-center gap-4 md:gap-8 mb-8">
+                                    
+                                    {/* 本卦 */}
+                                    <div className="flex-1">
+                                        <HexagramVisual lines={yaoLines} isBian={false} name={result.benGua.name} nature={result.benGua.nature} />
+                                        <div className="mt-4 bg-white p-4 rounded-lg border border-slate-200 shadow-sm">
+                                            <div className="flex items-center gap-2 mb-2">
+                                                <span className={`text-xs px-2 py-0.5 rounded text-white ${result.benLuck.score>60?'bg-emerald-500':'bg-rose-500'}`}>{result.benLuck.relation}</span>
+                                                <span className="text-xs text-slate-400">五行:{result.benGua.element}</span>
+                                            </div>
+                                            <p className="text-sm text-slate-700 leading-relaxed text-justify">{result.benAdvice}</p>
+                                        </div>
+                                    </div>
+
+                                    {/* 箭头 */}
+                                    {result.hasMoving && (
+                                        <div className="flex items-center justify-center text-slate-300">
+                                            <svg className="w-8 h-8 md:rotate-0 rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
+                                        </div>
+                                    )}
+
+                                    {/* 变卦 */}
+                                    {result.hasMoving && (
+                                        <div className="flex-1">
+                                            <HexagramVisual lines={yaoLines} isBian={true} name={result.bianGua.name} nature={result.bianGua.nature} />
+                                            <div className="mt-4 bg-white p-4 rounded-lg border border-indigo-100 shadow-sm">
+                                                <div className="flex items-center gap-2 mb-2">
+                                                    <span className={`text-xs px-2 py-0.5 rounded text-white ${result.bianLuck.score>60?'bg-emerald-500':'bg-rose-500'}`}>{result.bianLuck.relation}</span>
+                                                    <span className="text-xs text-slate-400">五行:{result.bianGua.element}</span>
+                                                </div>
+                                                <p className="text-sm text-indigo-900 leading-relaxed text-justify">{result.bianAdvice}</p>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* 底部总结 */}
+                                <div className="bg-slate-800 text-white p-5 rounded-2xl shadow-lg">
+                                    <div className="font-bold text-yellow-400 mb-2 flex items-center gap-2">
+                                        <span>📊</span> 局势研判
+                                    </div>
+                                    <p className="text-sm leading-relaxed opacity-90 text-justify">
+                                        {result.trendSummary}
+                                    </p>
+                                </div>
+
+                                <button onClick={reset} className="w-full mt-8 py-3 bg-white border border-slate-300 text-slate-600 rounded-xl hover:bg-slate-50 transition font-bold">
+                                    开启新一轮推演
+                                </button>
+                            </div>
+                        )}
+                    </main>
+                    <div ref={bottomRef}></div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<LiuYaoVisual />);
+    </script>
+</body>
+</html>
